@@ -198,10 +198,10 @@
           "S3Bucket": { "Fn::Join": [ "-", [ "convox", { "Ref": "AWS::Region" } ] ] },
           "S3Key": { "Fn::Join": [ "", [ "release/{{$.Version}}/lambda/formation.zip" ] ] }
         },
-        "Handler": "index.external",
+        "Handler": "index.handler",
         "MemorySize": "128",
         "Role": { "Fn::GetAtt": [ "CustomTopicRole", "Arn" ] },
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Timeout": "300"
       }
     },
@@ -803,7 +803,7 @@
       "Properties": {
         "Handler": "index.handler",
         "Role": { "Fn::GetAtt": [ "CronRole", "Arn" ] },
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Timeout": 50,
         "Code": {
           "ZipFile": { "Fn::Join": ["\n", [

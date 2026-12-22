@@ -45,6 +45,7 @@ func TestWebhookForwarderProtocols(t *testing.T) {
 	src := strings.Join(lines, sep)
 
 	require.Contains(t, src, `const http = require("http");`)
+	require.Contains(t, src, "const target = new URL(process.env.WEBHOOK_URL);")
 	require.Contains(t, src, `const client = target.protocol === "http:" ? http : https;`)
 	require.Contains(t, src, "client.request(")
 	require.NotContains(t, src, "https.request(")
