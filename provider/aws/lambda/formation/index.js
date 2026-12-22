@@ -1,20 +1,23 @@
-exports.external = function(event, context) {
+const { spawn } = require('child_process');
+
+exports.handler = async function(event, context) {
   process.env['PROVIDER'] = 'aws';
 
   console.log('event', event);
   console.log('context', context);
 
-  process.on('uncaughtException', function(err) {
-    return context.done(err);
-  });
+  await new Promise((resolve, reject) => {
+    const child = spawn('./main', [JSON.stringify(event)], { stdio: 'inherit' });
 
-  var child = require('child_process').spawn('./main', [JSON.stringify(event)], { stdio:'inherit' });
-
-  child.on('close', function(code) {
-    if (code !== 0 ) {
-      return context.done(new Error("Process exited with non-zero status code: " + code));
-    } else {
-      context.done(null);
-    }
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error('Process exited with non-zero status code: ' + code));
+      } else {
+        resolve();
+      }
+    });
   });
-}
+};
+
+exports.external = exports.handler;

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/convox/rack/pkg/cli"
 	mocksdk "github.com/convox/rack/pkg/mock/sdk"
@@ -36,7 +37,7 @@ func TestRacks(t *testing.T) {
 		require.NoError(t, err)
 
 		me := &mockstdcli.Executor{}
-		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name").Return([]byte("namespace/dev\n"), nil)
+		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s").Return([]byte("namespace/dev\n"), nil)
 		e.Executor = me
 
 		res, err := testExecute(e, "racks", nil)
@@ -94,6 +95,30 @@ func TestRacksLocalDisable(t *testing.T) {
 	})
 }
 
+func TestRacksLocalTimeout(t *testing.T) {
+	orig := cli.LocalRackTimeout
+	cli.LocalRackTimeout = 10 * time.Millisecond
+	t.Cleanup(func() { cli.LocalRackTimeout = orig })
+
+	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
+		console := fakeConsole(t, "test/foo")
+		writeSettings(t, e, map[string]interface{}{"host": console.Host})
+
+		me := &mockstdcli.Executor{}
+		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s").After(2*time.Second).Return([]byte("namespace/dev\n"), nil)
+		e.Executor = me
+
+		res, err := testExecute(e, "racks", nil)
+		require.NoError(t, err)
+		require.Equal(t, 0, res.Code)
+		res.RequireStderr(t, []string{""})
+		res.RequireStdout(t, []string{
+			"NAME      STATUS",
+			"test/foo  running",
+		})
+	})
+}
+
 func TestRacksError(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
 		r := mux.NewRouter()
@@ -112,7 +137,7 @@ func TestRacksError(t *testing.T) {
 		require.NoError(t, err)
 
 		me := &mockstdcli.Executor{}
-		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name").Return(nil, fmt.Errorf("err1"))
+		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s").Return(nil, fmt.Errorf("err1"))
 		e.Executor = me
 
 		res, err := testExecute(e, "racks", nil)

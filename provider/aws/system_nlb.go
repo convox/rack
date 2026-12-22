@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go/aws"
+	"github.com/aws/aws-sdk-go/service/cloudformation"
 	"github.com/aws/aws-sdk-go/service/ec2"
 	"github.com/convox/rack/pkg/manifest"
 	"github.com/convox/rack/pkg/structs"
@@ -310,15 +311,17 @@ func (p *Provider) checkNLBIngressRule(sg, scheme string) error {
 // validateNLBUninstall blocks `convox rack uninstall` when NLB deletion
 // protection is enabled on either NLB. AWS rejects NLB delete calls while
 // protection is on, which would strand the rack stack in DELETE_FAILED
-// mid-uninstall. Takes the stack name directly so it honors the SystemUninstall
-// signature rather than implicitly using p.Rack.
-func (p *Provider) validateNLBUninstall(name string) error {
+// mid-uninstall. A stack that is already being deleted cannot be updated, so
+// the parameter no longer matters there.
+func validateNLBUninstall(stack *cloudformation.Stack) error {
+	if strings.HasPrefix(aws.StringValue(stack.StackStatus), "DELETE_") {
+		return nil
+	}
+
+	params := stackParameters(stack)
+
 	for _, key := range []string{"NLBDeletionProtection", "NLBInternalDeletionProtection"} {
-		v, err := p.stackParameter(name, key)
-		if err != nil {
-			continue
-		}
-		if v == "Yes" {
+		if v := params[key]; v == "Yes" {
 			return fmt.Errorf("cannot uninstall rack while NLB deletion protection is enabled; run 'convox rack params set NLBDeletionProtection=No NLBInternalDeletionProtection=No' first (current: %s=%s)", key, v)
 		}
 	}

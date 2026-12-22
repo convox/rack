@@ -22,13 +22,13 @@
           "ZipFile": { "Fn::Join": [ "\n", [
             "const http = require(\"http\");",
             "const https = require(\"https\");",
-            "const url = require(\"url\");",
             "exports.handler = async (event) => {",
-            "  const target = url.parse(process.env.WEBHOOK_URL);",
+            "  const target = new URL(process.env.WEBHOOK_URL);",
             "  const client = target.protocol === \"http:\" ? http : https;",
             "  return new Promise((resolve, reject) => {",
             "    const req = client.request(",
-            "      Object.assign(target, { method: \"POST\" }),",
+            "      target,",
+            "      { method: \"POST\" },",
             "      (res) => {",
             "        let data = '';",
             "        res.on('data', (chunk) => {",
@@ -51,7 +51,7 @@
         "Environment": { "Variables": { "WEBHOOK_URL": { "Ref": "Url" } } },
         "Handler": "index.handler",
         "Role": { "Fn::GetAtt": [ "ForwarderRole", "Arn" ] },
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Timeout": "10"
       }
     },

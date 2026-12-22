@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +33,9 @@ import (
 const (
 	MAX_RETRY = 10
 )
+
+// CloudformationInstallWait is the time between stack status checks during an install.
+var CloudformationInstallWait = 10 * time.Second
 
 func AwsCredentialsLoad() error {
 	if os.Getenv("AWS_ACCESS_KEY_ID") == "" {
@@ -134,6 +138,9 @@ func CloudformationInstall(cf cloudformationiface.CloudFormationAPI, name, templ
 	}
 
 	if err := cf.WaitUntilChangeSetCreateComplete(dreq); err != nil {
+		if res, derr := cf.DescribeChangeSet(dreq); derr == nil && aws.StringValue(res.Status) == "FAILED" && res.StatusReason != nil {
+			return fmt.Errorf("change set failed: %s (%s)", *res.StatusReason, aws.StringValue(res.ChangeSetId))
+		}
 		return err
 	}
 
@@ -162,7 +169,7 @@ func CloudformationInstall(cf cloudformationiface.CloudFormationAPI, name, templ
 	}
 
 	for {
-		time.Sleep(10 * time.Second)
+		time.Sleep(CloudformationInstallWait)
 
 		res, err := cf.DescribeStacks(&cloudformation.DescribeStacksInput{
 			StackName: cres.StackId,
@@ -178,7 +185,7 @@ func CloudformationInstall(cf cloudformationiface.CloudFormationAPI, name, templ
 
 		switch *s.StackStatus {
 		case "CREATE_FAILED", "DELETE_COMPLETE", "DELETE_FAILED", "DELETE_IN_PROGRESS", "ROLLBACK_COMPLETE", "ROLLBACK_FAILED", "ROLLBACK_IN_PROGRESS":
-			return fmt.Errorf("installation failed")
+			return cloudformationInstallError(cf, s)
 		case "CREATE_COMPLETE":
 			return nil
 		}
@@ -202,6 +209,27 @@ func CloudformationInstall(cf cloudformationiface.CloudFormationAPI, name, templ
 	}
 
 	return nil
+}
+
+func cloudformationInstallError(cf cloudformationiface.CloudFormationAPI, s *cloudformation.Stack) error {
+	message := strings.TrimSuffix(fmt.Sprintf("installation failed: %s: %s", *s.StackStatus, aws.StringValue(s.StackStatusReason)), ": ")
+	failures := []string{}
+
+	// an error here must not hide the status
+	_ = cf.DescribeStackEventsPages(&cloudformation.DescribeStackEventsInput{StackName: s.StackId}, func(res *cloudformation.DescribeStackEventsOutput, _ bool) bool {
+		for _, e := range res.StackEvents {
+			reason := aws.StringValue(e.ResourceStatusReason)
+			if strings.HasSuffix(aws.StringValue(e.ResourceStatus), "_FAILED") && reason != "Resource creation cancelled" {
+				failures = append(failures, fmt.Sprintf("\n  %s (%s): %s", aws.StringValue(e.LogicalResourceId), aws.StringValue(e.ResourceType), reason))
+			}
+		}
+		return true
+	})
+
+	// events are listed newest first
+	slices.Reverse(failures)
+
+	return fmt.Errorf("%s%s", message, strings.Join(failures[:min(len(failures), 5)], ""))
 }
 
 func CloudformationParameters(template []byte) (map[string]bool, error) {

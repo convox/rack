@@ -1621,10 +1621,10 @@
           "S3Key": { "Fn::Join": [ "", [ "release/", { "Ref": "Version" }, "/lambda/formation.zip" ] ] }
         },
         "Description": "Convox handler for custom resources",
-        "Handler": "index.external",
+        "Handler": "index.handler",
         "MemorySize": "128",
         "Role": { "Fn::GetAtt": [ "CustomTopicRole", "Arn" ] },
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Timeout": "300",
         "VpcConfig": { "Fn::If": [ "PrivateAndPlaceLambdaInVpc",
           {
