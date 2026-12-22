@@ -948,3 +948,76 @@ func TestTimerLauncherFargateOnly(t *testing.T) {
 		t.Errorf("TimerLauncher references: %d guarded, want %d; %d unguarded, want 0", guarded, len(m.Timers), unguarded)
 	}
 }
+
+// TestLambdaNodeHandlers checks that every Node Lambda runs nodejs24.x with an async
+// handler. That runtime has no callback argument and no context.done, succeed or fail.
+func TestLambdaNodeHandlers(t *testing.T) {
+	index := filepath.Join("lambda", "formation", "index.js")
+	paths := []string{index}
+
+	for _, dir := range []string{"formation", "templates"} {
+		err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+			if err == nil && !info.IsDir() {
+				paths = append(paths, path)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	required := map[string][]string{
+		index: {"await new Promise(", "exports.external = exports.handler;"},
+		filepath.Join("formation", "app.json.tmpl"): {"await ecsClient.send("},
+	}
+
+	runtime := regexp.MustCompile(`"Runtime":\s*"(nodejs[^"]*)"`)
+	entry := regexp.MustCompile(`"Handler":\s*"index\.(\w+)"`)
+	export := regexp.MustCompile(`exports\.(\w+)\s*=\s*(async\s+)?(?:function\s*)?\(([^)]*)\)`)
+	removed := regexp.MustCompile(`context\.(?:done|succeed|fail)\b|url\.parse\(`)
+
+	runtimes, exports := 0, 0
+
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := string(data)
+
+		for _, m := range runtime.FindAllStringSubmatch(src, -1) {
+			runtimes++
+			if m[1] != "nodejs24.x" {
+				t.Errorf("%s: runtime %s, want nodejs24.x", path, m[1])
+			}
+		}
+
+		for _, m := range entry.FindAllStringSubmatch(src, -1) {
+			if m[1] != "handler" {
+				t.Errorf("%s: handler index.%s, want index.handler", path, m[1])
+			}
+		}
+
+		for _, m := range export.FindAllStringSubmatch(src, -1) {
+			exports++
+			if m[1] != "handler" || m[2] == "" || strings.Count(m[3], ",") > 1 {
+				t.Errorf("%s: %q must export an async handler(event, context)", path, m[0])
+			}
+		}
+
+		for _, m := range removed.FindAllString(src, -1) {
+			t.Errorf("%s: %s is removed or deprecated on nodejs24.x", path, m)
+		}
+
+		for _, want := range required[path] {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s: missing %q", path, want)
+			}
+		}
+	}
+
+	if runtimes != 5 || exports != 4 {
+		t.Errorf("found %d Node runtimes and %d handlers, want 5 and 4", runtimes, exports)
+	}
+}

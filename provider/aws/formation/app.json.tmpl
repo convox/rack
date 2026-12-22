@@ -10,7 +10,6 @@
     "CircuitBreaker": { "Fn::Equals": [ { "Ref": "CircuitBreaker" }, "Yes" ] },
     "ECSExecEnabled": { "Fn::Equals": [ { "Ref": "ECSExec" }, "Yes" ] },
     "EC2Services": { "Fn::Not": [ { "Condition": "FargateServicesEither" } ] },
-    "EC2Timers": { "Fn::Not": [ { "Condition": "FargateTimersEither" } ] },
     "EnableCloudWatch": { "Fn::Equals": [ { "Ref": "LogDriver" }, "CloudWatch" ] },
     "FargateServicesEither": { "Fn::Or": [ { "Condition": "FargateServicesBase" }, { "Condition": "FargateServicesSpot" } ] },
     "FargateServicesBase": { "Fn::Equals": [ { "Ref": "FargateServices" }, "Yes" ] },
@@ -503,12 +502,12 @@
       "Properties": {
         "Handler": "index.handler",
         "Role": { "Fn::GetAtt": [ "TimerRole", "Arn" ] },
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Timeout": 60,
         "Code": {
           "ZipFile": { "Fn::Join": [ "\n", [
             "const { ECSClient, RunTaskCommand } = require('@aws-sdk/client-ecs')",
-            "exports.handler = async function(event, context, cb) {",
+            "exports.handler = async function(event) {",
             "  var params = {",
             { "Fn::If": [ "FargateTimersBase",
               "  capacityProviderStrategy: [{capacityProvider: 'FARGATE'}],",
@@ -520,10 +519,6 @@
             "    cluster: event.cluster,",
             "    taskDefinition: event.taskDefinition,",
             "    count: 1,",
-            { "Fn::If": [ "EC2Timers",
-              "    launchType: 'EC2',",
-              ""
-            ] },
             "    networkConfiguration: {",
             "      awsvpcConfiguration: {",
             { "Fn::If": [ "FargateTimersEither",
@@ -546,13 +541,7 @@
             "    }",
             "  };",
             "  const ecsClient = new ECSClient({maxRetries:10});",
-            "  try {",
-            "    const command = new RunTaskCommand(params);",
-            "    const response = await ecsClient.send(command);",
-            "    cb(null);",
-            "  } catch (error) {",
-            "    cb(error);",
-            "  }",
+            "  await ecsClient.send(new RunTaskCommand(params));",
             "};"
           ] ] }
         },
