@@ -560,7 +560,7 @@ func (p *Provider) SystemUninstall(name string, w io.Writer, opts structs.System
 		return fmt.Errorf("could not find rack: %s", name)
 	}
 
-	if err := p.validateNLBUninstall(name); err != nil {
+	if err := validateNLBUninstall(dres.Stacks[0]); err != nil {
 		return err
 	}
 

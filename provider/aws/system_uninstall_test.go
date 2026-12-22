@@ -17,12 +17,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const uninstallStacks = `<Stacks>
+const uninstallApps = `
 	<member><StackName>rack1-app2</StackName><StackStatus>DELETE_IN_PROGRESS</StackStatus><Tags><member><Key>Rack</Key><Value>rack1</Value></member></Tags></member>
 	<member><StackName>rack1-app1</StackName><StackStatus>DELETE_IN_PROGRESS</StackStatus><Tags><member><Key>Rack</Key><Value>rack1</Value></member></Tags></member>
-	<member><StackName>rack2-app1</StackName><StackStatus>CREATE_COMPLETE</StackStatus><Tags><member><Key>Rack</Key><Value>rack2</Value></member></Tags></member>
-	<member><StackName>rack1</StackName><StackStatus>UPDATE_COMPLETE</StackStatus></member>
-</Stacks>`
+	<member><StackName>rack2-app1</StackName><StackStatus>CREATE_COMPLETE</StackStatus><Tags><member><Key>Rack</Key><Value>rack2</Value></member></Tags></member>`
+
+const uninstallRack = `<member><StackName>rack1</StackName><StackStatus>UPDATE_COMPLETE</StackStatus></member>`
 
 const uninstallResources = `<StackResources>
 	<member><LogicalResourceId>BuildInstances</LogicalResourceId><PhysicalResourceId>asg-build</PhysicalResourceId><ResourceType>AWS::AutoScaling::AutoScalingGroup</ResourceType></member>
@@ -30,7 +30,7 @@ const uninstallResources = `<StackResources>
 	<member><LogicalResourceId>Vpc</LogicalResourceId><PhysicalResourceId>vpc-1</PhysicalResourceId><ResourceType>AWS::EC2::VPC</ResourceType></member>
 </StackResources>`
 
-func stubUninstall(t *testing.T, failures map[string]string, resources string) *[]string {
+func stubUninstall(t *testing.T, failures map[string]string, rack, resources string) *[]string {
 	t.Setenv("AWS_ACCESS_KEY_ID", "test-access")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
 	t.Setenv("AWS_REGION", "us-test-1")
@@ -60,8 +60,10 @@ func stubUninstall(t *testing.T, failures map[string]string, resources string) *
 		result := ""
 
 		switch call {
-		case "DescribeStacks ", "DescribeStacks rack1":
-			result = uninstallStacks
+		case "DescribeStacks ":
+			result = "<Stacks>" + uninstallApps + rack + "</Stacks>"
+		case "DescribeStacks rack1":
+			result = "<Stacks>" + rack + "</Stacks>"
 		case "DescribeStackResources rack1":
 			result = resources
 		}
@@ -170,7 +172,7 @@ func TestSystemUninstall(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			deletes := stubUninstall(t, tt.failures, helpers.CoalesceString(tt.resources, uninstallResources))
+			deletes := stubUninstall(t, tt.failures, uninstallRack, helpers.CoalesceString(tt.resources, uninstallResources))
 
 			p := &aws.Provider{Region: "us-test-1", SkipCache: true}
 			err := p.SystemUninstall("rack1", io.Discard, structs.SystemUninstallOptions{Force: options.Bool(true)})
@@ -181,6 +183,40 @@ func TestSystemUninstall(t *testing.T) {
 				require.ErrorContains(t, err, tt.err)
 			}
 			require.Equal(t, tt.deletes, *deletes)
+		})
+	}
+}
+
+func TestSystemUninstallNLBDeletionProtection(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		region string
+		status string
+		param  string
+		value  string
+		err    string
+	}{
+		{name: "public", region: "us-test-1", status: "UPDATE_COMPLETE", param: "NLBDeletionProtection", value: "Yes", err: "current: NLBDeletionProtection=Yes"},
+		{name: "internal", region: "us-test-1", status: "UPDATE_COMPLETE", param: "NLBInternalDeletionProtection", value: "Yes", err: "current: NLBInternalDeletionProtection=Yes"},
+		{name: "no region in the environment", status: "UPDATE_COMPLETE", param: "NLBDeletionProtection", value: "Yes", err: "current: NLBDeletionProtection=Yes"},
+		{name: "off", region: "us-test-1", status: "UPDATE_COMPLETE", param: "NLBDeletionProtection", value: "No"},
+		{name: "delete already failed", region: "us-test-1", status: "DELETE_FAILED", param: "NLBDeletionProtection", value: "Yes"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rack := fmt.Sprintf(`<member><StackName>rack1</StackName><StackStatus>%s</StackStatus><Parameters><member><ParameterKey>%s</ParameterKey><ParameterValue>%s</ParameterValue></member></Parameters></member>`, tt.status, tt.param, tt.value)
+			deletes := stubUninstall(t, nil, rack, uninstallResources)
+			t.Setenv("AWS_REGION", tt.region)
+
+			p := &aws.Provider{Region: tt.region, SkipCache: true}
+			err := p.SystemUninstall("rack1", io.Discard, structs.SystemUninstallOptions{Force: options.Bool(true)})
+
+			if tt.err == "" {
+				require.NoError(t, err)
+				require.Contains(t, *deletes, "DeleteStack rack1")
+			} else {
+				require.ErrorContains(t, err, tt.err)
+				require.Empty(t, *deletes)
+			}
 		})
 	}
 }
