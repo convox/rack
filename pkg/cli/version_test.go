@@ -15,7 +15,7 @@ import (
 func TestVersion(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
 		me := &mockstdcli.Executor{}
-		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name").Return([]byte("namespace/dev\n"), nil)
+		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s").Return([]byte("namespace/dev\n"), nil)
 		e.Executor = me
 
 		err := os.WriteFile(filepath.Join(e.Settings, "host"), []byte("host1"), 0644)
@@ -37,7 +37,7 @@ func TestVersion(t *testing.T) {
 func TestVersionError(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
 		me := &mockstdcli.Executor{}
-		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name").Return([]byte("namespace/dev\n"), nil)
+		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s").Return([]byte("namespace/dev\n"), nil)
 		e.Executor = me
 
 		err := os.WriteFile(filepath.Join(e.Settings, "host"), []byte("host1"), 0644)
@@ -58,7 +58,7 @@ func TestVersionError(t *testing.T) {
 func TestVersionNoSystem(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
 		me := &mockstdcli.Executor{}
-		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name").Return([]byte(""), nil)
+		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s").Return([]byte(""), nil)
 		e.Executor = me
 
 		res, err := testExecute(e, "version", nil)
@@ -75,7 +75,7 @@ func TestVersionNoSystem(t *testing.T) {
 func TestVersionNoSystemMultipleLocal(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
 		me := &mockstdcli.Executor{}
-		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name").Return([]byte("namespace/dev\nnamespace/dev2\n"), nil)
+		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s").Return([]byte("namespace/dev\nnamespace/dev2\n"), nil)
 		e.Executor = me
 
 		res, err := testExecute(e, "version", nil)
@@ -92,7 +92,7 @@ func TestVersionNoSystemMultipleLocal(t *testing.T) {
 func TestVersionNoSystemSingleLocal(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
 		me := &mockstdcli.Executor{}
-		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name").Return([]byte("namespace/dev\n"), nil)
+		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s").Return([]byte("namespace/dev\n"), nil)
 		e.Executor = me
 
 		i.On("SystemGet").Return(fxSystemLocal(), nil)

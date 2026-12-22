@@ -87,7 +87,7 @@ func TestStart1Options(t *testing.T) {
 func TestStart2(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
 		me := &mockstdcli.Executor{}
-		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name").Return([]byte("namespace/dev\n"), nil)
+		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s").Return([]byte("namespace/dev\n"), nil)
 		e.Executor = me
 
 		ms := &mockstart.Interface{}
@@ -116,7 +116,7 @@ func TestStart2(t *testing.T) {
 func TestStart2Error(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
 		me := &mockstdcli.Executor{}
-		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name").Return([]byte("namespace/dev\n"), nil)
+		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s").Return([]byte("namespace/dev\n"), nil)
 		e.Executor = me
 
 		ms := &mockstart.Interface{}
@@ -145,7 +145,7 @@ func TestStart2Error(t *testing.T) {
 func TestStart2Options(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
 		me := &mockstdcli.Executor{}
-		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name").Return([]byte("namespace/dev\n"), nil)
+		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s").Return([]byte("namespace/dev\n"), nil)
 		e.Executor = me
 
 		ms := &mockstart.Interface{}
@@ -176,7 +176,7 @@ func TestStart2Options(t *testing.T) {
 func TestStart2Remote(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
 		me := &mockstdcli.Executor{}
-		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name").Return([]byte("namespace/dev"), nil)
+		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s").Return([]byte("namespace/dev"), nil)
 		e.Executor = me
 
 		ms := &mockstart.Interface{}
@@ -206,7 +206,7 @@ func TestStart2Remote(t *testing.T) {
 func TestStart2RemoteMultiple(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
 		me := &mockstdcli.Executor{}
-		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name").Return([]byte("namespace/dev\nnamespace/dev2\n"), nil)
+		me.On("Execute", "kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s").Return([]byte("namespace/dev\nnamespace/dev2\n"), nil)
 		e.Executor = me
 
 		ms := &mockstart.Interface{}
