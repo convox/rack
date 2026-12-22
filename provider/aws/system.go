@@ -604,7 +604,9 @@ func (p *Provider) SystemUninstall(name string, w io.Writer, opts structs.System
 	// Keep the Stack Uninstalling Process
 	for _, d := range deps {
 		tres, err := cf.GetTemplate(&cloudformation.GetTemplateInput{StackName: aws.String(d)})
-		if err != nil {
+		if alreadyDeleted(err) {
+			tres = &cloudformation.GetTemplateOutput{TemplateBody: aws.String("{}")}
+		} else if err != nil {
 			return err
 		}
 
@@ -616,7 +618,7 @@ func (p *Provider) SystemUninstall(name string, w io.Writer, opts structs.System
 			ClientRequestToken: aws.String(token),
 			StackName:          aws.String(d),
 		})
-		if err != nil {
+		if err != nil && !alreadyDeleted(err) {
 			return err
 		}
 
@@ -632,14 +634,16 @@ func cleanAsg(cf *cloudformation.CloudFormation, asgservice *autoscaling.AutoSca
 	output, err := cf.DescribeStackResources(&cloudformation.DescribeStackResourcesInput{
 		StackName: aws.String(stackName),
 	})
-
+	if alreadyDeleted(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 
 	var asgList []*string
 	for _, resource := range output.StackResources {
-		if *resource.ResourceType == "AWS::AutoScaling::AutoScalingGroup" {
+		if *resource.ResourceType == "AWS::AutoScaling::AutoScalingGroup" && aws.StringValue(resource.PhysicalResourceId) != "" {
 			asgList = append(asgList, resource.PhysicalResourceId)
 		}
 	}
@@ -650,12 +654,21 @@ func cleanAsg(cf *cloudformation.CloudFormation, asgservice *autoscaling.AutoSca
 			AutoScalingGroupName: as,
 			ForceDelete:          aws.Bool(true),
 		})
-		if err != nil {
+		if err != nil && !alreadyDeleted(err) {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// Termination and deletion protection are also ValidationErrors, so the code alone is not enough.
+func alreadyDeleted(err error) bool {
+	if awsError(err) != "ValidationError" {
+		return false
+	}
+
+	return strings.Contains(err.Error(), "does not exist") || strings.Contains(err.Error(), "not found")
 }
 
 // disableAutoscalerRule best-effort disables the InstancesAutoscalerEvent
