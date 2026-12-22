@@ -15,6 +15,7 @@ type HandlerFunc func(sdk.Interface, *stdcli.Context) error
 var (
 	CertsWaitInterval = 10 * time.Second
 	CertsWaitTimeout  = 15 * time.Minute
+	LocalRackTimeout  = 5 * time.Second
 	Starter           = start.New()
 	WaitDuration      = 5 * time.Second
 )

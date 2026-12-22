@@ -201,17 +201,30 @@ func localRacks(c *stdcli.Context) ([]rack, error) {
 
 	racks := []rack{}
 
-	data, err := c.Execute("kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name")
-	if err == nil {
-		nsrs := strings.Split(strings.TrimSpace(string(data)), "\n")
+	ch := make(chan []byte, 1)
 
-		for _, nsr := range nsrs {
-			if strings.HasPrefix(nsr, "namespace/") {
-				racks = append(racks, rack{
-					Name:   fmt.Sprintf("local/%s", strings.TrimPrefix(nsr, "namespace/")),
-					Status: "running",
-				})
-			}
+	go func() {
+		defer close(ch)
+
+		if data, err := c.Execute("kubectl", "get", "ns", "--selector=system=convox,type=rack", "--output=name", "--request-timeout=5s"); err == nil {
+			ch <- data
+		}
+	}()
+
+	var data []byte
+
+	// --request-timeout applies to each request, not to kubectl as a whole
+	select {
+	case data = <-ch:
+	case <-time.After(LocalRackTimeout):
+	}
+
+	for _, nsr := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.HasPrefix(nsr, "namespace/") {
+			racks = append(racks, rack{
+				Name:   fmt.Sprintf("local/%s", strings.TrimPrefix(nsr, "namespace/")),
+				Status: "running",
+			})
 		}
 	}
 
