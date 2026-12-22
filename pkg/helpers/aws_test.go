@@ -42,6 +42,10 @@ func TestCloudformationDescribe(t *testing.T) {
 }
 
 func TestCloudformationInstall(t *testing.T) {
+	wait := helpers.CloudformationInstallWait
+	helpers.CloudformationInstallWait = 0
+	defer func() { helpers.CloudformationInstallWait = wait }()
+
 	cf := &mockaws.CloudFormationAPI{}
 	expectStack := &cloudformation.Stack{
 		StackId:     aws.String("id1"),
@@ -78,6 +82,138 @@ func TestCloudformationInstall(t *testing.T) {
 
 	err := helpers.CloudformationInstall(cf, *expectStack.StackName, "", map[string]string{}, map[string]string{}, func(i1, i2 int) {})
 	require.NoError(t, err)
+}
+
+func TestCloudformationInstallFailure(t *testing.T) {
+	wait := helpers.CloudformationInstallWait
+	helpers.CloudformationInstallWait = 0
+	defer func() { helpers.CloudformationInstallWait = wait }()
+
+	event := func(id, status, reason string) *cloudformation.StackEvent {
+		e := &cloudformation.StackEvent{
+			LogicalResourceId: aws.String(id),
+			ResourceStatus:    aws.String(status),
+			ResourceType:      aws.String("AWS::EC2::Subnet"),
+		}
+		if reason != "" {
+			e.ResourceStatusReason = aws.String(reason)
+		}
+		return e
+	}
+
+	const cancelled = "Resource creation cancelled"
+
+	for _, tt := range []struct {
+		name   string
+		status string
+		reason *string
+		pages  [][]*cloudformation.StackEvent
+		denied bool
+		err    string
+	}{
+		{
+			name:   "failed resource on the last page",
+			status: "ROLLBACK_IN_PROGRESS",
+			reason: aws.String("The following resource(s) failed to create: [Subnet1]."),
+			pages: [][]*cloudformation.StackEvent{
+				{event("Subnet1", "DELETE_COMPLETE", ""), event("Gateway", "CREATE_FAILED", cancelled), event("Subnet0", "CREATE_FAILED", cancelled)},
+				{event("Subnet1", "CREATE_FAILED", "CIDR conflicts"), event("Vpc", "CREATE_COMPLETE", ""), event("Vpc", "CREATE_IN_PROGRESS", "")},
+			},
+			err: "installation failed: ROLLBACK_IN_PROGRESS: The following resource(s) failed to create: [Subnet1].\n  Subnet1 (AWS::EC2::Subnet): CIDR conflicts",
+		},
+		{
+			name:   "oldest five",
+			status: "ROLLBACK_COMPLETE",
+			pages: [][]*cloudformation.StackEvent{
+				{event("R7", "CREATE_FAILED", "r7"), event("R6", "CREATE_FAILED", "r6"), event("R5", "CREATE_FAILED", "r5"), event("R4", "CREATE_FAILED", "r4")},
+				{event("R3", "CREATE_FAILED", "r3"), event("R2", "CREATE_FAILED", "r2"), event("R1", "CREATE_FAILED", "r1")},
+			},
+			err: "installation failed: ROLLBACK_COMPLETE\n  R1 (AWS::EC2::Subnet): r1\n  R2 (AWS::EC2::Subnet): r2\n  R3 (AWS::EC2::Subnet): r3\n  R4 (AWS::EC2::Subnet): r4\n  R5 (AWS::EC2::Subnet): r5",
+		},
+		{
+			name:   "no failed resource",
+			status: "DELETE_COMPLETE",
+			pages:  [][]*cloudformation.StackEvent{{event("Vpc", "DELETE_COMPLETE", "")}},
+			err:    "installation failed: DELETE_COMPLETE",
+		},
+		{
+			name:   "events denied",
+			status: "ROLLBACK_IN_PROGRESS",
+			reason: aws.String("The following resource(s) failed to create: [Subnet1]."),
+			denied: true,
+			err:    "installation failed: ROLLBACK_IN_PROGRESS: The following resource(s) failed to create: [Subnet1].",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cf := &mockaws.CloudFormationAPI{}
+			cf.On("CreateChangeSet", mock.Anything).Return(&cloudformation.CreateChangeSetOutput{StackId: aws.String("id1")}, nil)
+			cf.On("WaitUntilChangeSetCreateComplete", mock.Anything).Return(nil)
+			cf.On("DescribeChangeSet", mock.Anything).Return(&cloudformation.DescribeChangeSetOutput{}, nil)
+			cf.On("ExecuteChangeSet", mock.Anything).Return(nil, nil)
+			cf.On("DescribeStacks", mock.Anything).Return(&cloudformation.DescribeStacksOutput{
+				Stacks: []*cloudformation.Stack{
+					{StackId: aws.String("id1"), StackName: aws.String("stack1"), StackStatus: aws.String(tt.status), StackStatusReason: tt.reason},
+				},
+			}, nil)
+			cf.On("DescribeStackEventsPages", mock.Anything, mock.Anything).Return(func(in *cloudformation.DescribeStackEventsInput, fn func(*cloudformation.DescribeStackEventsOutput, bool) bool) error {
+				require.Equal(t, "id1", *in.StackName)
+				if tt.denied {
+					return awserr.New("AccessDenied", "not authorized", nil)
+				}
+				for i, events := range tt.pages {
+					if !fn(&cloudformation.DescribeStackEventsOutput{StackEvents: events}, i == len(tt.pages)-1) {
+						break
+					}
+				}
+				return nil
+			})
+
+			err := helpers.CloudformationInstall(cf, "stack1", "", nil, nil, func(int, int) {})
+			require.EqualError(t, err, tt.err)
+		})
+	}
+}
+
+func TestCloudformationInstallChangeSetFailure(t *testing.T) {
+	waiter := awserr.New("ResourceNotReady", "failed waiting for successful resource state", nil)
+
+	for _, tt := range []struct {
+		name string
+		res  *cloudformation.DescribeChangeSetOutput
+		err  error
+		want string
+	}{
+		{
+			name: "failed",
+			res:  &cloudformation.DescribeChangeSetOutput{ChangeSetId: aws.String("arn1"), Status: aws.String("FAILED"), StatusReason: aws.String("bad template")},
+			want: "change set failed: bad template (arn1)",
+		},
+		{
+			name: "failed without a reason",
+			res:  &cloudformation.DescribeChangeSetOutput{Status: aws.String("FAILED")},
+			want: waiter.Error(),
+		},
+		{
+			name: "still creating",
+			res:  &cloudformation.DescribeChangeSetOutput{Status: aws.String("CREATE_IN_PROGRESS"), StatusReason: aws.String("creating")},
+			want: waiter.Error(),
+		},
+		{
+			name: "describe denied",
+			err:  awserr.New("AccessDenied", "not authorized", nil),
+			want: waiter.Error(),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cf := &mockaws.CloudFormationAPI{}
+			cf.On("CreateChangeSet", mock.Anything).Return(&cloudformation.CreateChangeSetOutput{StackId: aws.String("id1")}, nil)
+			cf.On("WaitUntilChangeSetCreateComplete", mock.Anything).Return(waiter)
+			cf.On("DescribeChangeSet", mock.Anything).Return(tt.res, tt.err)
+
+			err := helpers.CloudformationInstall(cf, "stack1", "", nil, nil, func(int, int) {})
+			require.EqualError(t, err, tt.want)
+		})
+	}
 }
 
 func TestCloudformationParameters(t *testing.T) {

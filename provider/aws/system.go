@@ -19,6 +19,7 @@ import (
 	"github.com/aws/aws-sdk-go/aws/awserr"
 	"github.com/aws/aws-sdk-go/service/autoscaling"
 	"github.com/aws/aws-sdk-go/service/cloudformation"
+	"github.com/aws/aws-sdk-go/service/cloudformation/cloudformationiface"
 	"github.com/aws/aws-sdk-go/service/dynamodb"
 	"github.com/aws/aws-sdk-go/service/ecs"
 	"github.com/aws/aws-sdk-go/service/eventbridge"
@@ -305,12 +306,13 @@ func (p *Provider) SystemInstall(w io.Writer, opts structs.SystemInstallOptions)
 
 		bar.Set(current)
 	})
-	if err != nil {
-		return "", err
+
+	if bar != nil {
+		bar.Finish()
 	}
 
-	if !raw {
-		bar.Finish()
+	if err != nil {
+		return "", err
 	}
 
 	dres, err := cf.DescribeStacks(&cloudformation.DescribeStacksInput{
@@ -622,7 +624,7 @@ func (p *Provider) SystemUninstall(name string, w io.Writer, opts structs.System
 			return err
 		}
 
-		if err := cloudformationProgress(d, token, []byte(*tres.TemplateBody), w); err != nil {
+		if err := cloudformationProgress(cf, d, token, []byte(*tres.TemplateBody), w); err != nil {
 			return err
 		}
 	}
@@ -865,7 +867,9 @@ func addCustomTags(tags map[string]string, customTags string) error {
 	return nil
 }
 
-func cloudformationProgress(stack, token string, template []byte, w io.Writer) error {
+var cloudformationProgressWait = 2 * time.Second
+
+func cloudformationProgress(cf cloudformationiface.CloudFormationAPI, stack, token string, template []byte, w io.Writer) error {
 	var formation struct {
 		Resources map[string]interface{}
 	}
@@ -882,24 +886,22 @@ func cloudformationProgress(stack, token string, template []byte, w io.Writer) e
 		}
 	}
 
-	s, err := helpers.NewSession()
-	if err != nil {
-		return errors.WithStack(err)
-	}
-	cf := cloudformation.New(s)
-
 	if w == nil {
 		w = io.Discard
 	}
 
 	events := map[string]cloudformation.StackEvent{}
+	idle := 0
 
 	for {
 		eres, err := cf.DescribeStackEvents(&cloudformation.DescribeStackEventsInput{
 			StackName: aws.String(stack),
 		})
+		if alreadyDeleted(err) {
+			return nil
+		}
 		if err != nil {
-			return nil // stack is gone, we're done
+			return err
 		}
 
 		sort.Slice(eres.StackEvents, func(i, j int) bool { return eres.StackEvents[i].Timestamp.Before(*eres.StackEvents[j].Timestamp) })
@@ -917,8 +919,8 @@ func cloudformationProgress(stack, token string, template []byte, w io.Writer) e
 					fmt.Fprintf(w, "%s\n", color.YellowString(line))
 				case "CREATE_COMPLETE":
 					fmt.Fprintf(w, "%s\n", color.GreenString(line))
-				case "CREATE_FAILED":
-					fmt.Fprintf(w, "%s\n  ERROR: %s\n", color.RedString(line), *e.ResourceStatusReason)
+				case "CREATE_FAILED", "DELETE_FAILED":
+					_, _ = fmt.Fprintf(w, "%s\n  ERROR: %s\n", color.RedString(line), aws.StringValue(e.ResourceStatusReason))
 				case "DELETE_IN_PROGRESS", "DELETE_COMPLETE", "ROLLBACK_IN_PROGRESS", "ROLLBACK_COMPLETE":
 					fmt.Fprintf(w, "%s\n", color.RedString(line))
 				default:
@@ -932,8 +934,8 @@ func cloudformationProgress(stack, token string, template []byte, w io.Writer) e
 		dres, err := cf.DescribeStacks(&cloudformation.DescribeStacksInput{
 			StackName: aws.String(stack),
 		})
-		if awsError(err) == "ValidationError" {
-			return nil // stack is gone
+		if alreadyDeleted(err) {
+			return nil
 		}
 		if err != nil {
 			return err
@@ -942,16 +944,18 @@ func cloudformationProgress(stack, token string, template []byte, w io.Writer) e
 			return fmt.Errorf("could not find stack: %s", stack)
 		}
 
-		stack := dres.Stacks[0]
+		s := dres.Stacks[0]
 
-		switch *stack.StackStatus {
-		case "CREATE_COMPLETE":
-			return nil
-		case "ROLLBACK_COMPLETE":
-			return fmt.Errorf("installation failed")
+		// The first polls can still read the old status, and the rack retries a failed app delete once within 10 seconds.
+		idle++
+		if strings.HasSuffix(*s.StackStatus, "_IN_PROGRESS") {
+			idle = 0
+		}
+		if idle > 10 {
+			return errors.New(strings.TrimSuffix(fmt.Sprintf("uninstall failed: %s: %s: %s", stack, *s.StackStatus, aws.StringValue(s.StackStatusReason)), ": "))
 		}
 
-		time.Sleep(2 * time.Second)
+		time.Sleep(cloudformationProgressWait)
 	}
 }
 
